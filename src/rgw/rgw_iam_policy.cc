@@ -1335,13 +1335,18 @@ Statement::eval(
     }
   }
 
-  if (!(action[act] == 1)) {
+  if (action.none() && notaction.none()) {
+    eval_log.format("Statement has neither Action nor NotAction. Passing.");
+    return Effect::Pass;
+  }
+
+  if (!action.none() && !(action[act] == 1)) {
     eval_log.format("{} not found in Action. Passing.",
                     action_bit_string(action_t(act)));
     return Effect::Pass;
   }
 
-  if (notaction[act] == 1) {
+  if (!notaction.none() && notaction[act] == 1) {
     eval_log.format("{} found in NotAction. Passing.",
                     action_bit_string(action_t(act)));
     return Effect::Pass;

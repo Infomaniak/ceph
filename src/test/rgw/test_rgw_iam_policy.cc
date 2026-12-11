@@ -85,6 +85,8 @@ using rgw::IAM::s3ListBucketMultipartUploads;
 using rgw::IAM::s3ListBucketVersions;
 using rgw::IAM::s3ListMultipartUploadParts;
 using rgw::IAM::None;
+using rgw::IAM::s3DeleteObject;
+using rgw::IAM::s3PutObject;
 using rgw::IAM::s3PutBucketAcl;
 using rgw::IAM::s3PutBucketPolicy;
 using rgw::IAM::s3GetBucketObjectLockConfiguration;
@@ -213,6 +215,66 @@ TEST_F(PolicyTest, Eval1) {
   EXPECT_EQ(p.eval(e, none, s3ListBucket, arn3, principal),
             Effect::Pass);
 
+}
+
+TEST_F(PolicyTest, EvalNotActionDeny) {
+  // A statement written with NotAction must apply to every action except
+  // the listed ones. Regression: an empty Action set made Statement::eval()
+  // return Pass for such statements, silently disabling "Deny NotAction"
+  // guards (fail-open).
+  const string policy = R"(
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+      "Sid": "upload-only-guard",
+      "Effect": "Deny",
+      "NotAction": ["s3:PutObject"],
+      "Resource": "arn:aws:s3:::mybucket/*"
+    }, {
+      "Sid": "partner",
+      "Effect": "Allow",
+      "Action": "s3:*",
+      "Resource": "arn:aws:s3:::mybucket/*"
+    }]
+})";
+  auto p = Policy(cct.get(), &arbitrary_tenant, policy, true);
+  Environment e;
+  boost::optional<Principal> principal;
+
+  ARN arn(Partition::aws, Service::s3,
+		 "", arbitrary_tenant, "mybucket/object");
+  EXPECT_EQ(p.eval(e, none, s3ListBucket, arn, principal),
+            Effect::Deny);
+  EXPECT_EQ(p.eval(e, none, s3GetObject, arn, principal),
+            Effect::Deny);
+  // the one action excepted by NotAction falls through to the Allow
+  EXPECT_EQ(p.eval(e, none, s3PutObject, arn, principal),
+            Effect::Allow);
+}
+
+TEST_F(PolicyTest, EvalNotActionAllow) {
+  // "Allow NotAction [...]" grants everything except the listed actions.
+  const string policy = R"(
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+      "Effect": "Allow",
+      "NotAction": ["s3:DeleteObject"],
+      "Resource": "arn:aws:s3:::mybucket/*"
+    }]
+})";
+  auto p = Policy(cct.get(), &arbitrary_tenant, policy, true);
+  Environment e;
+  boost::optional<Principal> principal;
+
+  ARN arn(Partition::aws, Service::s3,
+		 "", arbitrary_tenant, "mybucket/object");
+  EXPECT_EQ(p.eval(e, none, s3GetObject, arn, principal),
+            Effect::Allow);
+  EXPECT_EQ(p.eval(e, none, s3PutObject, arn, principal),
+            Effect::Allow);
+  EXPECT_EQ(p.eval(e, none, s3DeleteObject, arn, principal),
+            Effect::Pass);
 }
 
 TEST_F(PolicyTest, Parse2) {
